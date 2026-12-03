@@ -147,7 +147,7 @@ services:
       - ./config/impresso-user-admin.env:/impresso-user-admin/.docker.env
       - impresso-user-media:/impresso-user-admin/media:z
       - ./data/impresso-user-admin/logs:/impresso-user-admin/logs:z
-    command: celery -A impresso worker -l info
+    command: celery -A impresso worker -l info --hostname=celery@impresso-celery
     logging:
       driver: "fluentd"
       options:
@@ -266,6 +266,30 @@ services:
     depends_on:
       dragonfly:
         condition: service_healthy
+  gatus:
+    image: twinproduction/gatus:v5.35.0
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${GATUS_PORT:-8080}:8080"
+    environment:
+      ANNOTATION_BASE_URL: ${ANNOTATION_BASE_URL:-https://impresso-annotation.epfl.ch/api}
+      GATUS_MONITOR_BARISTA: ${GATUS_MONITOR_BARISTA:-true}
+    volumes:
+      - ./gatus/config.yaml:/config/config.yaml:ro
+      - gatus-data:/data
+  gatus-probes:
+    build: ./gatus
+    restart: unless-stopped
+    init: true
+    environment:
+      DB_HOSTNAME: ${DB_HOSTNAME}
+      DB_DATABASE: ${DB_DATABASE}
+      DB_USERNAME: ${DB_USERNAME}
+      DB_PASSWORD: ${DB_PASSWORD}
+      SOLR_BASE_URL: ${SOLR_BASE_URL}
+      SOLR_CONTENT_ITEM_INDEX: ${SOLR_CONTENT_ITEM_INDEX}
+      SOLR_READER_USERNAME: ${SOLR_READER_USERNAME}
+      SOLR_READER_PASSWORD: ${SOLR_READER_PASSWORD}
   impresso-frontend:
     image: impresso/impresso-frontend:${IMPRESSO_FRONTEND_TAG}
     platform: linux/amd64
@@ -355,3 +379,4 @@ volumes:
   barista-data:
   meilisearch-data:
   vector_data:
+  gatus-data:

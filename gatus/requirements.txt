@@ -1,0 +1,4 @@
+celery[redis]==5.6.3
+PyMySQL[rsa]==1.2.0
+redis==8.0.1
+requests==2.34.2

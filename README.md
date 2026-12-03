@@ -96,6 +96,28 @@ ln -s config_prod config
 docker compose (it is not part of the `config` directories). Its Lua filters
 live in `scripts/`.
 
+### Gatus monitoring
+
+The Gatus dashboard is available at `/status/` on the Nginx site. It is also
+available directly at `http://127.0.0.1:8080` on the Docker host. Set
+`GATUS_PORT` to change the direct-access port. Check history is stored in the
+`gatus-data` volume.
+
+Gatus checks both middle layers, Dragonfly, user admin, Celery, Barista,
+Meilisearch, auth, annotations, Solr and MySQL. Set `GATUS_MONITOR_BARISTA=false`
+when running without the `barista` profile to disable the Barista and
+Meilisearch checks.
+
+The annotation API defaults to `https://impresso-annotation.epfl.ch/api`.
+Set `ANNOTATION_BASE_URL` to override it, omitting the trailing slash.
+The Solr probe runs a zero-row query against `SOLR_CONTENT_ITEM_INDEX` using
+the existing reader credentials. The MySQL probe connects to `DB_DATABASE`
+with the stack's database credentials and runs `SELECT 1`.
+
+Compose builds `gatus-probes` from the dedicated image in `gatus/`. After
+editing the probe code or dependencies, rebuild it with
+`docker compose up -d --build gatus-probes`.
+
 ### Proxy and extra nginx configuration
 
 A special note about the database. Our setup assumes the database is accessed via an SSH tunnel to the database host. If the database port is accessible directly, you can simplify the configuration by setting the db hostname, port and credentials in the relevant config files, commenting out the `mysql-tunnel` section in `docker-compose.yml`. In this case you also do not need the files in the `config/ssh` folder, those are used for the DB tunnel only.
