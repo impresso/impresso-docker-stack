@@ -96,6 +96,111 @@ ln -s config_prod config
 docker compose (it is not part of the `config` directories). Its Lua filters
 live in `scripts/`.
 
+### Application logs
+
+Vector ships stdout and stderr from both middle layers, Nginx, Barista, its
+knowledge-base bootstrap job, user admin, Celery, the auth service, Meilisearch,
+and Dragonfly to VictoriaLogs. Middle-layer JSON records retain their
+application timestamp, level, logger, and structured properties.
+Django JSON records use `asctime` in UTC and expose `level`, `logger`,
+`filename`, and `lineno`. Auth-service access records expose `level`, `client`,
+`client_port`, `method`, `path`, `http_version`, and `status`. Nginx access
+logs expose those same request fields except `level` and `client_port`, plus
+request ID, timing, upstream status, and the public API user ID when present.
+Access paths omit query strings. Nginx error logs expose severity and request
+or upstream details when available. Meilisearch emits JSON logs with level,
+logger, and tracing fields. HTTP records also expose `method`, `path`, and
+`status`. Dragonfly logs and unparsed lines remain searchable as text.
+Use `container_name` and `stream` to filter by container and by stdout or
+stderr. Logs persist in the `victorialogs-data` volume for 30 days by default. Set
+`VICTORIALOGS_RETENTION_PERIOD` to change retention.
+
+Sign in to the Impresso app with a staff account, then open `/int/logs/`
+on the same origin. Use HTTPS for deployed sites. HTTP is supported on
+localhost. OpenResty verifies the app's `feathers-jwt` signature and expiry,
+accepts the configured app audience hostname or a loopback hostname, and
+requires the signed `isStaff` claim to be `true` for the UI and query API.
+The browser session lasts up to 15 minutes. Reload the UI to sign in again
+after it expires. Vector sends logs over the Compose network.
+
+When deploying the `/int/logs` prefix, recreate `victorialogs`, `nginx`, and
+`vector` together so the proxy and ingestion use the same path.
+
+Start or restart Vector with the updated configuration before running the
+one-shot bootstrap job. Vector collects Docker logs from the time it starts.
+Vector writes audit events to S3.
+
+Run Vector as a trusted service on the Docker host. It uses the Docker API to
+read container logs. The read-only socket mount does not restrict Docker API
+permissions.
+
+Vector's own warnings and errors appear in VictoriaLogs under
+`service:vector stream:internal`. A separate bounded sink sends them on a
+best-effort basis and excludes errors from the diagnostics pipeline itself.
+Use `docker compose logs vector` when VictoriaLogs is unavailable.
+
+#### Find warnings and errors in VictoriaLogs
+
+Match `warn`, `warning`, `err`, and `error` in any capitalization with this
+LogsQL query.
+
+```logsql
+level:~"(?i)^(warn(ing)?|err(or)?)$"
+```
+
+To also find HTTP 5xx responses across all services, use this query.
+
+```logsql
+level:~"(?i)^(warn(ing)?|err(or)?)$" OR status:range[500,599]
+```
+
+#### Slack log notifications
+
+Set `SLACK_WEBHOOK_URL` in the deployment's `.env` to the webhook for the
+alerts channel. For a Slack Workflow Builder webhook (`/triggers/`), add a
+Text variable named `text` to the trigger and insert it into the **Send a
+message to a channel** step. Set `VICTORIALOGS_URL` to the full browser URL
+of the VictoriaLogs UI, for example
+`https://stack.example.org/int/logs/`. Recreate the Vector
+container with `docker compose up -d --force-recreate vector` to load both
+values. Both values are required to enable notifications.
+
+Vector sends at most one summary per minute with warning and error counts by
+Compose service and a link to VictoriaLogs. Quiet windows produce no message.
+Nginx and auth-service HTTP 5xx responses count as errors. Log messages
+stay in VictoriaLogs. Slack delivery is best effort.
+
+The per-error Slack posts, separate user-feedback Slack notifications, and
+Matomo error tracking have been retired. Use VictoriaLogs to inspect the
+underlying log records.
+
+##### Test Slack delivery
+
+1. Use a Slack test channel webhook in `SLACK_WEBHOOK_URL`, set
+   `VICTORIALOGS_URL`, and recreate Vector as shown above. Keep the middle
+   layer running.
+2. From the Compose project directory, write one synthetic warning and one
+   synthetic error to the middle-layer container's main stdout. Vector picks
+   them up through its Docker log source.
+
+   ```sh
+   docker compose exec -T --user 0 impresso-middle-layer sh -c '
+     timestamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+     exec > /proc/1/fd/1
+     printf "{\"@timestamp\":\"%s\",\"level\":\"WaRn\",\"message\":\"slack-smoke-test warning\",\"logger\":\"app.slack-test\"}\n" "$timestamp"
+     printf "{\"@timestamp\":\"%s\",\"level\":\"eRrOr\",\"message\":\"slack-smoke-test error\",\"logger\":\"app.slack-test\"}\n" "$timestamp"
+   '
+   ```
+
+3. Allow about a minute for the Slack summary. The `impresso-middle-layer`
+   counts should include one warning and one error from the test, plus any
+   real events in the same window. Follow the link in the message and search
+   for `_time:10m logger:="app.slack-test"` to verify that both records arrived.
+4. If the records appear but the summary is missing, verify that both
+   variables were loaded and check `docker compose logs --since 5m vector`
+   for errors from `slack_alerts`. If you temporarily changed the webhook,
+   restore its original value and recreate Vector after testing.
+
 ### Gatus monitoring
 
 The Gatus dashboard is available at `/status/` on the Nginx site. It is also
