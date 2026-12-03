@@ -1,3 +1,6 @@
+x-local-logging: &local-logging
+  driver: local
+
 services:
   dragonfly:
     image: docker.dragonflydb.io/dragonflydb/dragonfly:latest
@@ -18,14 +21,19 @@ services:
       interval: 1s
       timeout: 3s
       retries: 30
-    logging:
-      driver: "fluentd"
-      options:
-        fluentd-address: localhost:24224
-        fluentd-async: "true"
-        tag: impresso.dragonfly
+    logging: *local-logging
+  victorialogs:
+    image: victoriametrics/victoria-logs:v1.55.0
+    restart: unless-stopped
+    command:
+      - -storageDataPath=/victoria-logs-data
+      - -retentionPeriod=${VICTORIALOGS_RETENTION_PERIOD:-30d}
+      - -http.pathPrefix=/int/logs
+    volumes:
+      - victorialogs-data:/victoria-logs-data
+
   vector:
-    image: timberio/vector:latest-alpine
+    image: timberio/vector:0.63.0-alpine
     platform: linux/amd64
     container_name: vector-audit-log
     restart: unless-stopped
@@ -35,6 +43,7 @@ services:
       - ./vector_config/vector.toml:/etc/vector/vector.toml:ro
       - ./vector_config/schemas:/etc/vector/schemas:ro
       - vector_data:/var/lib/vector
+      - /var/run/docker.sock:/var/run/docker.sock:ro
     env_file:
       - "./.env"
       - "./.env.nosecret"
@@ -65,12 +74,7 @@ services:
       - ./config/impresso-middle-layer.json:/impresso-middle-layer/config/docker.json
       - middle-layer-cache:/impresso-middle-layer/data
       - impresso-user-media:/impresso-middle-layer/user-media:z
-    logging:
-      driver: "fluentd"
-      options:
-        fluentd-address: localhost:24224
-        fluentd-async: "true"
-        tag: impresso.middle-layer
+    logging: *local-logging
   impresso-middle-layer-public:
     image: impresso/impresso-middle-layer:${IMPRESSO_MIDDLE_LAYER_TAG:-latest}
     platform: linux/amd64
@@ -97,12 +101,7 @@ services:
       HOST: api
       # Uncomment if you want to debug the API
       # DEBUG: 'impresso*'
-    logging:
-      driver: "fluentd"
-      options:
-        fluentd-address: localhost:24224
-        fluentd-async: "true"
-        tag: impresso.middle-layer-public
+    logging: *local-logging
   impresso-user-admin:
     image: impresso/impresso-user-admin:${IMPRESSO_USER_ADMIN_TAG:-latest}
     platform: linux/amd64
@@ -123,12 +122,7 @@ services:
     command: python ./manage.py runserver 0.0.0.0:8000
     # ports:
     # - 8088:8000
-    logging:
-      driver: "fluentd"
-      options:
-        fluentd-address: localhost:24224
-        fluentd-async: "true"
-        tag: impresso.user-admin
+    logging: *local-logging
   impresso-celery:
     image: impresso/impresso-user-admin:${IMPRESSO_USER_ADMIN_TAG:-latest}
     platform: linux/amd64
@@ -148,12 +142,7 @@ services:
       - impresso-user-media:/impresso-user-admin/media:z
       - ./data/impresso-user-admin/logs:/impresso-user-admin/logs:z
     command: celery -A impresso worker -l info --hostname=celery@impresso-celery
-    logging:
-      driver: "fluentd"
-      options:
-        fluentd-address: localhost:24224
-        fluentd-async: "true"
-        tag: impresso.celery
+    logging: *local-logging
   impresso-barista:
     image: impresso/impresso-barista:${IMPRESSO_BARISTA_TAG:-latest}
     platform: linux/amd64
@@ -182,12 +171,7 @@ services:
         condition: service_healthy
       meilisearch:
         condition: service_healthy
-    logging:
-      driver: "fluentd"
-      options:
-        fluentd-address: localhost:24224
-        fluentd-async: "true"
-        tag: impresso.barista
+    logging: *local-logging
   # One-shot job: populates the Meilisearch knowledge base for barista, then exits.
   impresso-barista-kb-bootstrap:
     image: impresso/impresso-barista:${IMPRESSO_BARISTA_TAG:-latest}
@@ -213,12 +197,7 @@ services:
     depends_on:
       meilisearch:
         condition: service_healthy
-    logging:
-      driver: "fluentd"
-      options:
-        fluentd-address: localhost:24224
-        fluentd-async: "true"
-        tag: impresso.barista-kb-bootstrap
+    logging: *local-logging
   meilisearch:
     image: getmeili/meilisearch:${MEILISEARCH_TAG:-v1.56.2}
     container_name: impresso-meilisearch
@@ -231,6 +210,7 @@ services:
     environment:
       MEILI_NO_ANALYTICS: "true"
       MEILI_DB_PATH: /meili_data/data.ms
+      MEILI_EXPERIMENTAL_LOGS_MODE: json
     volumes:
       - meilisearch-data:/meili_data
     healthcheck:
@@ -239,12 +219,7 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
-    logging:
-      driver: "fluentd"
-      options:
-        fluentd-address: localhost:24224
-        fluentd-async: "true"
-        tag: impresso.meilisearch
+    logging: *local-logging
   auth-service:
     image: impresso/impresso-content-auth:${IMPRESSO_AUTH_SERVICE_TAG:-latest}
     platform: linux/amd64
@@ -266,6 +241,7 @@ services:
     depends_on:
       dragonfly:
         condition: service_healthy
+    logging: *local-logging
   gatus:
     image: twinproduction/gatus:v5.35.0
     restart: unless-stopped
@@ -334,6 +310,8 @@ services:
       - impresso-frontend
     volumes:
       - ./nginx/nginx.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro
+      - ./nginx/victorialogs:/usr/local/openresty/nginx/victorialogs:ro
+      - ./config/impresso-middle-layer.json:/usr/local/openresty/nginx/victorialogs-app.json:ro
       - ./scripts/body_filter.lua:/usr/local/openresty/nginx/scripts/body_filter.lua:ro
       - ./scripts/header_filter.lua:/usr/local/openresty/nginx/scripts/header_filter.lua:ro
       - frontend-app-files:/opt/impresso-frontend
@@ -350,21 +328,9 @@ services:
       test: "sh /tmp/healthcheck.sh"
       timeout: 4s
       retries: 1
+    logging: *local-logging
     labels:
       - "com.centurylinklabs.watchtower.depends-on=impresso-user-admin,impresso-middle-layer-public,impresso-middle-layer"
-  fluentd:
-    container_name: impresso-fluentd
-    platform: linux/amd64
-    restart: always
-    init: true
-    build: ./docker/fluentd
-    volumes:
-      - ./docker/fluentd/configuration:/fluentd/etc
-    environment:
-      MATOMO_DOMAIN: ${MATOMO_DOMAIN}
-      MATOMO_ERROR_USER_ID: ${MATOMO_ERROR_USER_ID}
-      SLACK_ERRORS_WEBHOOK_URL: ${SLACK_ERRORS_WEBHOOK_URL}
-      SLACK_FEEDBACK_WEBHOOK_URL: ${SLACK_FEEDBACK_WEBHOOK_URL}
 volumes:
   frontend-app-files:
   dragonfly-data:
@@ -379,4 +345,5 @@ volumes:
   barista-data:
   meilisearch-data:
   vector_data:
+  victorialogs-data:
   gatus-data:
