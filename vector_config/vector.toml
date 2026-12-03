@@ -34,7 +34,7 @@ if is_integer(.timestamp) {
   .timestamp = from_unix_timestamp!(.timestamp, "milliseconds")
 }
 if !exists(.provider_id) {
-  log("audit event missing provider_id: " + encode_json(.), level: "warn")
+  log("audit event missing provider_id", level: "warn")
 }
 '''
 
@@ -77,3 +77,287 @@ max_events = 1000000              # Event count threshold
 [sinks.audit_events_out.buffer]
 type = "disk"
 max_size = 524288000 # 500 MB
+
+[sources.container_logs]
+type = "docker_logs"
+# Docker labels are included in events by default. include_labels filters containers.
+include_containers = [
+  "impresso-middle-layer",
+  "impresso-middle-layer-public",
+  "impresso-nginx",
+  "impresso-barista",
+  "impresso-barista-kb-bootstrap",
+  "impresso-user-admin",
+  "impresso-celery",
+  "impresso-auth-service",
+  "impresso-meilisearch",
+  "impresso-dragonfly",
+]
+
+[transforms.container_records]
+type = "remap"
+inputs = ["container_logs"]
+source = '''
+. = {
+  "container_name": .container_name,
+  "service": string(.label."com.docker.compose.service") ?? string(.container_name) ?? "unknown",
+  "stream": .stream,
+  "timestamp": .timestamp,
+  "message": .message,
+}
+
+if .container_name == "impresso-middle-layer" || .container_name == "impresso-middle-layer-public" {
+  record, err = parse_json(.message)
+  if err == null && is_object(record) && exists(record."@timestamp") {
+    .timestamp = parse_timestamp(record."@timestamp", format: "%+") ?? .timestamp
+    .message = string(record.message) ?? ""
+    .level = record.level
+    .logger = record.logger
+    if exists(record.properties) {
+      .properties = record.properties
+    }
+  }
+} else if includes([
+  "impresso-barista",
+  "impresso-barista-kb-bootstrap",
+  "impresso-user-admin",
+  "impresso-celery",
+], .container_name) {
+  record, err = parse_json(.message)
+  if err == null && is_object(record) && exists(record.levelname) && is_string(record.message) {
+    .timestamp = parse_timestamp(record.asctime, format: "%Y-%m-%d %H:%M:%S,%3f", timezone: "UTC") ?? .timestamp
+    .message = record.message
+    .level = record.levelname
+    .logger = record.name
+    .filename = record.filename
+    .lineno = record.lineno
+  }
+} else if .container_name == "impresso-meilisearch" {
+  record = object(parse_json(.message) ?? {}) ?? {}
+  if is_string(record.level) && is_string(record.target) {
+    . = merge(record, .)
+    .timestamp = parse_timestamp(record.timestamp, format: "%+") ?? .timestamp
+    .logger = del(.target)
+    .message = string(record.fields.message) ?? string!(.logger)
+    if record.span.name == "HTTP request" {
+      .method = record.span.method
+      .path = record.span.route
+      .status = record.span.status_code
+      if .message == "close" && is_string(.method) && is_string(.path) && is_integer(.status) {
+        .message = join!([.method, .path, to_string!(.status)], " ")
+      }
+    }
+  }
+} else if .container_name == "impresso-nginx" {
+  if .stream == "stdout" {
+    access = object(parse_json(.message) ?? {}) ?? {}
+    if access.log_type == "access" {
+      . = merge(access, .)
+      .status = to_int(.status) ?? null
+      .body_bytes_sent = to_int(.body_bytes_sent) ?? null
+      .request_time = to_float(.request_time) ?? null
+      .http_version = replace(string!(.http_version), r'^HTTP/', "")
+      .message = join!([.method, .path, to_string(.status)], " ")
+      if .user_id == "" || .user_id == "-" { del(.user_id) }
+      if .upstream_status == "-" { del(.upstream_status) }
+      if .upstream_response_time == "-" { del(.upstream_response_time) }
+    }
+  } else {
+    error, err = parse_nginx_log(.message, "error")
+    if err == null {
+      .log_type = "error"
+      .level = error.severity
+      .message = error.message
+      if exists(error.client) { .client = error.client }
+      if exists(error.upstream) { .upstream = error.upstream }
+      if exists(error.request) {
+        request = parse_regex(error.request, r'^(?P<method>\S+) (?P<path>[^\s?]+)(?:\?\S*)? HTTP/(?P<http_version>\S+)$') ?? {}
+        . = merge(., request)
+      }
+    } else {
+      severity = parse_regex(.message, r'^\S+ \S+ \[(?P<level>[a-z]+)\]') ?? {}
+      if exists(severity.level) { .level = severity.level }
+    }
+  }
+} else if .container_name == "impresso-auth-service" {
+  line, err = parse_regex(.message, r'^(?P<level>TRACE|DEBUG|INFO|WARNING|ERROR|CRITICAL):\s+(?P<body>.*)$')
+  if err == null {
+    .level = line.level
+    access, access_err = parse_regex(line.body, r'^(?P<client>\S+):(?P<client_port>[0-9]+) - "(?P<method>\S+) (?P<path>[^\s?]+)(?:\?\S*)? HTTP/(?P<http_version>\S+)" (?P<status>[0-9]{3})(?: .*)?$')
+    if access_err == null {
+      . = merge(., access)
+      .client_port = to_int!(.client_port)
+      .status = to_int!(.status)
+      .message = join!([.method, .path, to_string(.status)], " ")
+    }
+  }
+}
+'''
+
+[sinks.victorialogs]
+type = "http"
+inputs = ["container_records"]
+uri = "http://victorialogs:9428/int/logs/insert/jsonline?_stream_fields=container_name,stream&_time_field=timestamp&_msg_field=message"
+compression = "gzip"
+encoding.codec = "json"
+framing.method = "newline_delimited"
+healthcheck.enabled = false
+
+[sinks.victorialogs.buffer]
+type = "disk"
+max_size = 268435488 # Vector's minimum disk buffer size
+
+[sources.vector_internal_logs]
+type = "internal_logs"
+
+[transforms.vector_diagnostics]
+type = "remap"
+inputs = ["vector_internal_logs"]
+drop_on_abort = true
+source = '''
+level = upcase(string(.metadata.level) ?? "")
+component = string(.vector.component_id) ?? string(.component_id) ?? ""
+if !includes(["WARN", "ERROR"], level) || includes([
+  "vector_internal_logs",
+  "vector_diagnostics",
+  "victorialogs_diagnostics",
+], component) {
+  abort
+}
+
+.container_name = "vector-audit-log"
+.service = "vector"
+.stream = "internal"
+.level = level
+'''
+
+[sinks.victorialogs_diagnostics]
+type = "http"
+inputs = ["vector_diagnostics"]
+uri = "http://victorialogs:9428/int/logs/insert/jsonline?_stream_fields=container_name,stream&_time_field=timestamp&_msg_field=message"
+compression = "gzip"
+encoding.codec = "json"
+framing.method = "newline_delimited"
+healthcheck.enabled = false
+batch.max_events = 100
+request.concurrency = 1
+request.retry_attempts = 0
+request.timeout_secs = 5
+
+[sinks.victorialogs_diagnostics.buffer]
+type = "memory"
+max_events = 256
+when_full = "drop_newest"
+
+[transforms.slack_alerts_enabled]
+type = "filter"
+inputs = ["container_records"]
+condition = '''
+(get_env_var("SLACK_WEBHOOK_URL") ?? "") != "" && (get_env_var("VICTORIALOGS_URL") ?? "") != ""
+'''
+
+[transforms.slack_alert_counts]
+type = "remap"
+inputs = ["slack_alerts_enabled"]
+drop_on_abort = true
+source = '''
+message = string(.message) ?? ""
+level = string(.level) ?? ""
+# Only OpenResty and auth-service use the HTTP status as the alert severity.
+status = if includes(["impresso-nginx", "impresso-auth-service"], .container_name) {
+  int(.status) ?? 0
+} else {
+  0
+}
+
+if status >= 500 && status < 600 {
+  level = "error"
+} else if status != 0 {
+  abort
+} else if level == "" {
+  record = object(parse_json(message) ?? {}) ?? {}
+  level = string(record.level) ?? string(record.levelname) ?? string(record.severity) ?? ""
+  if level == "" {
+    if match(message, r'(?i)\b(error|fatal|panic|crit(ical)?|exception)\b') {
+      level = "error"
+    } else if match(message, r'(?i)\bwarn(ing)?\b') {
+      level = "warning"
+    }
+  }
+}
+
+level = downcase(level)
+kind = if includes(["err", "error", "fatal", "panic", "crit", "critical", "alert", "emerg", "emergency"], level) {
+  "errors"
+} else if includes(["warn", "warning"], level) {
+  "warnings"
+} else {
+  abort
+}
+
+# Reduce sums numeric fields. A counter per service and severity avoids retaining log lines.
+key = string!(.service) + "|" + kind
+. = set!({}, [key], 1)
+'''
+
+[transforms.slack_minute]
+type = "reduce"
+inputs = ["slack_alert_counts"]
+expire_after_ms = 60000
+end_every_period_ms = 60000
+flush_period_ms = 1000
+
+[transforms.slack_payload]
+type = "remap"
+inputs = ["slack_minute"]
+source = '''
+tallies = {}
+total_errors = 0
+total_warnings = 0
+for_each(object(.)) -> |key, count| {
+  parts = split(key, "|")
+  service = string!(parts[0])
+  kind = string!(parts[1])
+  count = int!(count)
+  tallies = set!(tallies, [service, kind], count)
+  if kind == "errors" {
+    total_errors = total_errors + count
+  } else {
+    total_warnings = total_warnings + count
+  }
+}
+
+lines = []
+for_each(tallies) -> |service, counts| {
+  counts = object(counts)
+  errors = int(get!(counts, ["errors"])) ?? 0
+  warnings = int(get!(counts, ["warnings"])) ?? 0
+  lines = push(lines, "• " + service + " — " + to_string(errors) + " errors, " + to_string(warnings) + " warnings")
+}
+
+environment = get_env_var("VECTOR_ENV_TAG") ?? "Impresso"
+link = get_env_var!("VICTORIALOGS_URL")
+header = "🚨 " + environment + " log alerts — " + to_string(total_errors) + " errors, " + to_string(total_warnings) + " warnings"
+. = {
+  "text": header + "\n" + join(lines, "\n") + "\n" + link,
+  "unfurl_links": false,
+  "unfurl_media": false,
+}
+'''
+
+[sinks.slack_alerts]
+type = "http"
+inputs = ["slack_payload"]
+# The filter keeps this sink idle when the webhook or VictoriaLogs URL is unset.
+uri = "${SLACK_WEBHOOK_URL:-http://127.0.0.1:1}"
+method = "post"
+encoding.codec = "json"
+framing.method = "newline_delimited"
+batch.max_events = 1
+healthcheck.enabled = false
+request.headers.Content-Type = "application/json"
+request.rate_limit_duration_secs = 60
+request.rate_limit_num = 1
+request.retry_attempts = 0
+request.timeout_secs = 10
+buffer.when_full = "drop_newest"

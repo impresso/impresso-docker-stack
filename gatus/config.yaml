@@ -1,0 +1,73 @@
+storage:
+  type: sqlite
+  path: /data/gatus.db
+
+endpoints:
+  - name: Middle layer
+    url: "http://impresso-middle-layer:3030/socket.io/?EIO=4&transport=polling"
+    conditions:
+      - "[STATUS] == 200"
+      - "[BODY] == pat(0*)"
+
+  - name: Public middle layer
+    url: http://impresso-middle-layer-public:3030/docs/
+    conditions:
+      - "[STATUS] == 200"
+
+  - name: Dragonfly
+    url: http://gatus-probes:8080/dragonfly
+    conditions:
+      - "[STATUS] == 200"
+
+  - name: User admin
+    url: http://impresso-user-admin:8000/admin/login/
+    conditions:
+      - "[STATUS] == 200"
+
+  - name: Celery
+    url: http://gatus-probes:8080/celery
+    conditions:
+      - "[STATUS] == 200"
+
+  - name: Barista
+    enabled: ${GATUS_MONITOR_BARISTA}
+    url: http://impresso-barista:8000/openapi.json
+    conditions:
+      - "[STATUS] == 200"
+      - "[BODY].info.title == Impresso Barista API"
+
+  - name: Meilisearch
+    enabled: ${GATUS_MONITOR_BARISTA}
+    url: http://meilisearch:7700/health
+    conditions:
+      - "[STATUS] == 200"
+      - "[BODY].status == available"
+
+  - name: Auth service
+    url: http://auth-service:8087/health
+    conditions:
+      - "[STATUS] == 200"
+      - "[BODY].status == ok"
+
+  - name: Annotation service
+    url: "${ANNOTATION_BASE_URL}/ner-nel/"
+    interval: 5m
+    method: POST
+    headers:
+      Content-Type: application/json
+    body: '{"data":"Barack Obama visited Paris."}'
+    client:
+      timeout: 30s
+    conditions:
+      - "[STATUS] == 200"
+      - "len([BODY].nes) > 0"
+
+  - name: Solr
+    url: http://gatus-probes:8080/solr
+    conditions:
+      - "[STATUS] == 200"
+
+  - name: Database
+    url: http://gatus-probes:8080/database
+    conditions:
+      - "[STATUS] == 200"
