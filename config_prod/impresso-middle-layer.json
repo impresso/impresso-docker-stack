@@ -1,5 +1,33 @@
 {
-  "$schema": "https://raw.githubusercontent.com/impresso/impresso-middle-layer/refs/heads/develop/src/schema/common/config.json",
+  "$schema": "https://raw.githubusercontent.com/impresso/impresso-middle-layer/refs/heads/develop/src/schema/app/configuration/config.json",
+  "magicLink": {
+    "expiration": 100,
+    "secret": "${AUTH_SECRET_IML}"
+  },
+  "embeddings": {
+    "textEmbeddings": {
+      "tag": "gte-768",
+      "solrField": "gte_multi_v768"
+    }
+  },
+  "provenance": {
+    "enabled": true,
+    "issuer": "impresso-prod",
+    "audience": "provenance"
+  },
+  "auditLogging": {
+    "enabled": true,
+    "host": "vector-audit-log",
+    "port": 8080,
+    "storage": {
+      "endpoint": "https://os.zhdk.cloud.switch.ch",
+      "bucket": "00-impresso-user-data-audit-logs",
+      "region": "ZH",
+      "accessKeyId": "${SWITCH_ACCESS_KEY_ID}",
+      "secretAccessKey": "${SWITCH_SECRET_ACCESS_KEY}",
+      "keyPrefix": "audit-logs/prod"
+    }
+  },
   "host": "0.0.0.0",
   "redis": {
     "host": "dragonfly"
@@ -8,6 +36,18 @@
     "enable": true,
     "brokerUrl": "redis://dragonfly/4",
     "backendUrl": "redis://dragonfly/5"
+  },
+  "rateLimiter": {
+    "enabled": false,
+    "capacity": 10,
+    "refillRate": 10,
+    "resources": {
+      "barista-proxy": {
+        "enabled": true,
+        "capacity": 60,
+        "refillRate": 0.016666666666666666
+      }
+    }
   },
   "authentication": {
     "secret": "${AUTH_SECRET_IML}",
@@ -54,6 +94,7 @@
     ]
   },
   "sequelize": {
+    "alias": "0069/impresso_dev",
     "dialect": "mysql",
     "host": "${DB_HOSTNAME}",
     "port": 3306,
@@ -92,7 +133,21 @@
         }
       },
       {
-        "id": "development",
+        "id": "solrcloud_test",
+        "baseUrl": "${SOLR_BASE_URL}",
+        "auth": {
+          "read": {
+            "username": "${SOLR_READER_USERNAME}",
+            "password": "${SOLR_READER_PASSWORD}"
+          },
+          "write": {
+            "username": "${SOLR_WRITER_USERNAME}",
+            "password": "${SOLR_WRITER_PASSWORD}"
+          }
+        }
+      },
+      {
+        "id": "dev",
         "baseUrl": "${SOLR_DEV_BASE_URL}",
         "auth": {
           "read": {
@@ -125,12 +180,12 @@
       },
       {
         "namespaceId": "tr_clusters",
-        "serverId": "development",
+        "serverId": "dev",
         "index": "04_impresso_tr_clusters"
       },
       {
         "namespaceId": "tr_passages",
-        "serverId": "development",
+        "serverId": "dev",
         "index": "05_impresso_tr_passages"
       },
       {
@@ -151,25 +206,26 @@
       {
         "namespaceId": "collection_items",
         "serverId": "default",
-        "index": "11_impresso_user_collections_colocated_test"
+        "index": "11_impresso_user_collections_colocated"
       },
       {
         "namespaceId": "subdoc_embeddings_experiment",
-        "serverId": "development",
+        "serverId": "dev",
         "index": "10_impresso_subdoc_emb_test"
       },
       {
         "namespaceId": "entity_profiles",
-        "serverId": "development",
+        "serverId": "dev",
         "index": "12_impresso_entity_profiles_test"
       }
     ]
   },
   "features": {
     "barista": {
-      "enabled": false,
+      "enabled": true,
       "url": "http://impresso-barista:8000/chat/stream"
-    }
+    },
+    "collectionsIndexVersion": "new"
   },
   "callbackUrls": {
     "passwordReset": "https://impresso-project.ch/app/password-reset",
