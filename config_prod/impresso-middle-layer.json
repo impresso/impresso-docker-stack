@@ -133,20 +133,6 @@
         }
       },
       {
-        "id": "solrcloud_test",
-        "baseUrl": "${SOLR_BASE_URL}",
-        "auth": {
-          "read": {
-            "username": "${SOLR_READER_USERNAME}",
-            "password": "${SOLR_READER_PASSWORD}"
-          },
-          "write": {
-            "username": "${SOLR_WRITER_USERNAME}",
-            "password": "${SOLR_WRITER_PASSWORD}"
-          }
-        }
-      },
-      {
         "id": "dev",
         "baseUrl": "${SOLR_DEV_BASE_URL}",
         "auth": {
