@@ -188,9 +188,11 @@ if .container_name == "impresso-middle-layer" || .container_name == "impresso-mi
       # Native error logs report the selected peer, while DNS failures name the host.
       upstream = string(error.upstream) ?? ""
       dns = parse_regex(error.message, r'^(?P<host>[a-zA-Z0-9.-]+) could not be resolved \(') ?? {}
+      # The website preserves the request path. The other HTTPS proxies rewrite it.
+      website_peer = parse_regex(upstream, r'^https://[^/]+(?P<path>/[^?]*)') ?? {}
       if exists(dns.host) {
         .upstream_service = dns.host
-      } else if match(upstream, r'^https://(?:impresso\.github\.io(?::443)?|185\.199\.1(?:08|09|10|11)\.153:443)(?:/|$)') {
+      } else if match(upstream, r'^https://impresso\.github\.io(?::443)?(?:/|$)') || (exists(website_peer.path) && website_peer.path == .path) {
         .upstream_service = "impresso.github.io"
       }
     } else {

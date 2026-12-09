@@ -97,33 +97,27 @@ ln -s config_prod config
 docker compose (it is not part of the `config` directories). Its Lua filters
 live in `scripts/`.
 
-Nginx caches public GitHub Pages responses for five minutes in a 256 MB cache
-inside the container. It serves expired copies while refreshing them in the
-background or when GitHub Pages fails. It honors
-explicit origin cache opt-outs and omits cookies and authorization headers
-when proxying to GitHub Pages.
+Nginx caches successful public GitHub Pages responses for five minutes and
+404s for one minute in a 256 MB cache inside the container. It serves expired
+copies while refreshing them in the background or when GitHub Pages fails.
+It honors explicit origin cache opt-outs and omits cookies and authorization
+headers when proxying to GitHub Pages.
 
 A fetch can try up to three GitHub Pages addresses. Each connection attempt
-has a two-second timeout, and Nginx stops starting retries after six
-seconds. A cold cache can still return a gateway error if no peer responds.
+has a two-second timeout, and Nginx stops starting retries after six seconds.
+The upstream pool resolves `impresso.github.io` via Docker DNS and refreshes
+its IPv4 addresses when the DNS TTL expires. It reuses connections and shares
+failed-peer state across workers. A failed address is skipped for 60 seconds
+while other peers are available. A cold cache can still return a gateway
+error if no peer responds. Use the OpenResty image in Compose when deploying
+this configuration. Runtime resolution in upstream pools requires nginx 1.27.3
+or newer.
 
-F5 continues to poll `/` through the website cache. To find the monitor's
-signature, look for a regular cadence of homepage requests from the same
-direct peer, with the same User-Agent, Host, and HTTP version, in VictoriaLogs.
-
-```text
-_time:1h service:nginx log_type:access method:GET path:="/"
-  | stats by (client, user_agent, host, http_version) count() as requests
-  | sort by (requests desc)
-```
-
-Once the monitor is identified and confirmed to accept an empty 200, add its
-direct peer IP and exact User-Agent to the `local_health_check` map in
-`nginx/nginx.conf`. A matching `GET /` then returns an empty 200 with
-`Cache-Control: no-store` before accessing the cache or upstream. The map
-defaults to the normal website response and can match an explicitly empty
-User-Agent for a confirmed monitor source. Use `local_health_check:1` to
-find requests served this way.
+F5 polls `GET /` with `Host: Monitoring` and an empty or absent User-Agent.
+Nginx returns an empty `200` with `Cache-Control: no-store` before accessing
+the cache or GitHub Pages. Requests to the public hostname still use the
+website proxy. Use `service:nginx local_health_check:1` in VictoriaLogs to
+find these local responses.
 
 ### Application logs
 
@@ -141,9 +135,9 @@ ID when present. Access logs also include the original Host header, the
 connection ID and request count, and whether a local health response was
 served. Error logs include the connection ID and Host when available.
 Access paths omit query strings. Nginx error logs expose severity and request
-or upstream details when available. Vector also sets `upstream_service` on
-DNS resolution errors and identifies the GitHub Pages IPv4 endpoints as
-`impresso.github.io`. Use `service:nginx upstream_service:impresso.github.io`
+or upstream details when available. Vector sets `upstream_service` on DNS
+resolution errors and identifies the website proxy from its unchanged HTTPS
+request path. Use `service:nginx upstream_service:impresso.github.io`
 in VictoriaLogs to find website access and error records.
 Meilisearch emits JSON logs with level, logger, and tracing fields.
 HTTP records also expose `method`, `path`, and

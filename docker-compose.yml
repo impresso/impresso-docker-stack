@@ -297,7 +297,8 @@ services:
                   echo 'Files in /impresso-datalab-files/* :' &&
                   ls -lat /impresso-datalab-files/"
   nginx:
-    image: openresty/openresty:alpine
+    # The GitHub Pages pool uses upstream DNS resolution from nginx 1.27.3+.
+    image: openresty/openresty:1.31-alpine
     platform: linux/amd64
     container_name: impresso-nginx
     restart: always
