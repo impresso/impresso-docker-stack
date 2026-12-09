@@ -156,9 +156,12 @@ if .container_name == "impresso-middle-layer" || .container_name == "impresso-mi
       .status = to_int(.status) ?? null
       .body_bytes_sent = to_int(.body_bytes_sent) ?? null
       .request_time = to_float(.request_time) ?? null
+      if exists(.connection_id) { .connection_id = to_int(.connection_id) ?? null }
+      if exists(.connection_requests) { .connection_requests = to_int(.connection_requests) ?? null }
       .http_version = replace(string!(.http_version), r'^HTTP/', "")
       .message = join!([.method, .path, to_string(.status)], " ")
       if .user_id == "" || .user_id == "-" { del(.user_id) }
+      if .upstream_service == "" || .upstream_service == "-" { del(.upstream_service) }
       if .upstream_addr == "" || .upstream_addr == "-" { del(.upstream_addr) }
       if .upstream_connect_time == "" || .upstream_connect_time == "-" { del(.upstream_connect_time) }
       if .upstream_header_time == "" || .upstream_header_time == "-" { del(.upstream_header_time) }
@@ -167,16 +170,28 @@ if .container_name == "impresso-middle-layer" || .container_name == "impresso-mi
       if .upstream_response_time == "-" { del(.upstream_response_time) }
     }
   } else {
-    error, err = parse_nginx_log(.message, "error")
+    # Vector's nginx parser does not recognize the subrequest field on cache refreshes.
+    line = replace(string!(.message), r', subrequest: "[^"]*"(, upstream: "|, host: "|$)', "$$1")
+    error, err = parse_nginx_log(line, "error")
     if err == null {
       .log_type = "error"
       .level = error.severity
       .message = error.message
       if exists(error.client) { .client = error.client }
+      if exists(error.host) { .host = error.host }
+      if exists(error.cid) { .connection_id = error.cid }
       if exists(error.upstream) { .upstream = error.upstream }
       if exists(error.request) {
         request = parse_regex(error.request, r'^(?P<method>\S+) (?P<path>[^\s?]+)(?:\?\S*)? HTTP/(?P<http_version>\S+)$') ?? {}
         . = merge(., request)
+      }
+      # Native error logs report the selected peer, while DNS failures name the host.
+      upstream = string(error.upstream) ?? ""
+      dns = parse_regex(error.message, r'^(?P<host>[a-zA-Z0-9.-]+) could not be resolved \(') ?? {}
+      if exists(dns.host) {
+        .upstream_service = dns.host
+      } else if match(upstream, r'^https://(?:impresso\.github\.io(?::443)?|185\.199\.1(?:08|09|10|11)\.153:443)(?:/|$)') {
+        .upstream_service = "impresso.github.io"
       }
     } else {
       severity = parse_regex(.message, r'^\S+ \S+ \[(?P<level>[a-z]+)\]') ?? {}

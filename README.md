@@ -97,14 +97,33 @@ ln -s config_prod config
 docker compose (it is not part of the `config` directories). Its Lua filters
 live in `scripts/`.
 
-The F5 HTTP monitor requests `/`, which Nginx proxies to GitHub Pages. The
-website proxy uses short DNS, connect, send, and read timeouts and can try a
-second GitHub Pages address on a connection or response-header failure.
+Nginx caches public GitHub Pages responses for five minutes in a 256 MB cache
+inside the container. It serves expired copies while refreshing them in the
+background or when GitHub Pages fails. It honors
+explicit origin cache opt-outs and omits cookies and authorization headers
+when proxying to GitHub Pages.
 
-Nginx shares a 256 MB disk cache for public GitHub Pages responses and limits
-their lifetime in Nginx to one minute. It honors explicit origin cache opt-outs
-and omits cookies and authorization headers when proxying to GitHub Pages.
-A warm cache can serve F5 probes to `/` without contacting GitHub Pages.
+A fetch can try up to three GitHub Pages addresses. Each connection attempt
+has a two-second timeout, and Nginx stops starting retries after six
+seconds. A cold cache can still return a gateway error if no peer responds.
+
+F5 continues to poll `/` through the website cache. To find the monitor's
+signature, look for a regular cadence of homepage requests from the same
+direct peer, with the same User-Agent, Host, and HTTP version, in VictoriaLogs.
+
+```text
+_time:1h service:nginx log_type:access method:GET path:="/"
+  | stats by (client, user_agent, host, http_version) count() as requests
+  | sort by (requests desc)
+```
+
+Once the monitor is identified and confirmed to accept an empty 200, add its
+direct peer IP and exact User-Agent to the `local_health_check` map in
+`nginx/nginx.conf`. A matching `GET /` then returns an empty 200 with
+`Cache-Control: no-store` before accessing the cache or upstream. The map
+defaults to the normal website response and can match an explicitly empty
+User-Agent for a confirmed monitor source. Use `local_health_check:1` to
+find requests served this way.
 
 ### Application logs
 
@@ -116,11 +135,18 @@ Django JSON records use `asctime` in UTC and expose `level`, `logger`,
 `filename`, and `lineno`. Auth-service access records expose `level`, `client`,
 `client_port`, `method`, `path`, `http_version`, and `status`. Nginx access
 logs expose those same request fields except `level` and `client_port`, plus
-request ID, request time, upstream address, status, connect/header/response
-times, cache status, and the public API user ID when present.
+request ID, request time, upstream service (`upstream_service`), address,
+status, connect/header/response times, cache status, and the public API user
+ID when present. Access logs also include the original Host header, the
+connection ID and request count, and whether a local health response was
+served. Error logs include the connection ID and Host when available.
 Access paths omit query strings. Nginx error logs expose severity and request
-or upstream details when available. Meilisearch emits JSON logs with level,
-logger, and tracing fields. HTTP records also expose `method`, `path`, and
+or upstream details when available. Vector also sets `upstream_service` on
+DNS resolution errors and identifies the GitHub Pages IPv4 endpoints as
+`impresso.github.io`. Use `service:nginx upstream_service:impresso.github.io`
+in VictoriaLogs to find website access and error records.
+Meilisearch emits JSON logs with level, logger, and tracing fields.
+HTTP records also expose `method`, `path`, and
 `status`. Dragonfly logs and unparsed lines remain searchable as text.
 Use `container_name` and `stream` to filter by container and by stdout or
 stderr. Logs persist in the `victorialogs-data` volume for 30 days by default. Set
