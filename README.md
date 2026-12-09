@@ -104,10 +104,10 @@ It honors explicit origin cache opt-outs and omits cookies and authorization
 headers when proxying to GitHub Pages.
 
 A fetch can try up to three GitHub Pages addresses. Each connection attempt
-has a two-second timeout, and Nginx stops starting retries after six seconds.
+has a one-second timeout, and Nginx stops starting retries after six seconds.
 The upstream pool resolves `impresso.github.io` via Docker DNS and refreshes
 its IPv4 addresses when the DNS TTL expires. It reuses connections and shares
-failed-peer state across workers. A failed address is skipped for 60 seconds
+failed-peer state across workers. A failed address is skipped for 15 minutes
 while other peers are available. A cold cache can still return a gateway
 error if no peer responds. Use the OpenResty image in Compose when deploying
 this configuration. Runtime resolution in upstream pools requires nginx 1.27.3
