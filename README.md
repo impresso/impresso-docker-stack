@@ -97,6 +97,15 @@ ln -s config_prod config
 docker compose (it is not part of the `config` directories). Its Lua filters
 live in `scripts/`.
 
+The F5 HTTP monitor requests `/`, which Nginx proxies to GitHub Pages. The
+website proxy uses short DNS, connect, send, and read timeouts and can try a
+second GitHub Pages address on a connection or response-header failure.
+
+Nginx shares a 256 MB disk cache for public GitHub Pages responses and limits
+their lifetime in Nginx to one minute. It honors explicit origin cache opt-outs
+and omits cookies and authorization headers when proxying to GitHub Pages.
+A warm cache can serve F5 probes to `/` without contacting GitHub Pages.
+
 ### Application logs
 
 Vector ships stdout and stderr from both middle layers, Nginx, Barista, its
@@ -107,7 +116,8 @@ Django JSON records use `asctime` in UTC and expose `level`, `logger`,
 `filename`, and `lineno`. Auth-service access records expose `level`, `client`,
 `client_port`, `method`, `path`, `http_version`, and `status`. Nginx access
 logs expose those same request fields except `level` and `client_port`, plus
-request ID, timing, upstream status, and the public API user ID when present.
+request ID, request time, upstream address, status, connect/header/response
+times, cache status, and the public API user ID when present.
 Access paths omit query strings. Nginx error logs expose severity and request
 or upstream details when available. Meilisearch emits JSON logs with level,
 logger, and tracing fields. HTTP records also expose `method`, `path`, and

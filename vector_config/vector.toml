@@ -159,6 +159,10 @@ if .container_name == "impresso-middle-layer" || .container_name == "impresso-mi
       .http_version = replace(string!(.http_version), r'^HTTP/', "")
       .message = join!([.method, .path, to_string(.status)], " ")
       if .user_id == "" || .user_id == "-" { del(.user_id) }
+      if .upstream_addr == "" || .upstream_addr == "-" { del(.upstream_addr) }
+      if .upstream_connect_time == "" || .upstream_connect_time == "-" { del(.upstream_connect_time) }
+      if .upstream_header_time == "" || .upstream_header_time == "-" { del(.upstream_header_time) }
+      if .upstream_cache_status == "" || .upstream_cache_status == "-" { del(.upstream_cache_status) }
       if .upstream_status == "-" { del(.upstream_status) }
       if .upstream_response_time == "-" { del(.upstream_response_time) }
     }
