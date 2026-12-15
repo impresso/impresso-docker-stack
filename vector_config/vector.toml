@@ -316,59 +316,53 @@ kind = if includes(["err", "error", "fatal", "panic", "crit", "critical", "alert
   abort
 }
 
-# Reduce sums numeric fields. A counter per service and severity avoids retaining log lines.
-key = string!(.service) + "|" + kind
-. = set!({}, [key], 1)
+# Reduce sums numeric fields. A counter per service avoids retaining log lines.
+# The severity stays as a plain field so the error and warning windows can
+# filter on it before aggregating.
+service = string!(.service)
+. = set!({}, [service], 1)
+.kind = kind
 '''
 
-[transforms.slack_minute]
-type = "reduce"
+[transforms.slack_errors_only]
+type = "filter"
 inputs = ["slack_alert_counts"]
+condition = '.kind == "errors"'
+
+# --- Errors: aggregated over 1 minute, reported with the siren icon ---
+[transforms.slack_errors_1m]
+type = "reduce"
+inputs = ["slack_errors_only"]
 expire_after_ms = 60000
 end_every_period_ms = 60000
 flush_period_ms = 1000
 
-[transforms.slack_payload]
+[transforms.slack_errors_payload]
 type = "remap"
-inputs = ["slack_minute"]
+inputs = ["slack_errors_1m"]
 source = '''
-tallies = {}
-total_errors = 0
-total_warnings = 0
-for_each(object(.)) -> |key, count| {
-  parts = split(key, "|")
-  service = string!(parts[0])
-  kind = string!(parts[1])
-  count = int!(count)
-  tallies = set!(tallies, [service, kind], count)
-  if kind == "errors" {
-    total_errors = total_errors + count
-  } else {
-    total_warnings = total_warnings + count
-  }
-}
-
+# The severity field only routes events; every event in this window has the same one.
+del(.kind)
+total = 0
 lines = []
-for_each(tallies) -> |service, counts| {
-  counts = object(counts)
-  errors = int(get!(counts, ["errors"])) ?? 0
-  warnings = int(get!(counts, ["warnings"])) ?? 0
-  lines = push(lines, "• " + service + " — " + to_string(errors) + " errors, " + to_string(warnings) + " warnings")
+for_each(object(.)) -> |service, count| {
+  count = int!(count)
+  total = total + count
+  lines = push(lines, "• " + service + " — " + to_string(count) + " errors")
 }
 
 environment = get_env_var("VECTOR_ENV_TAG") ?? "Impresso"
 link = get_env_var!("VICTORIALOGS_URL")
-header = "🚨 " + environment + " log alerts — " + to_string(total_errors) + " errors, " + to_string(total_warnings) + " warnings"
 . = {
-  "text": header + "\n" + join(lines, "\n") + "\n" + link,
+  "text": "🚨 " + environment + " log alerts — " + to_string(total) + " errors in the last minute\n" + join(lines, "\n") + "\n" + link,
   "unfurl_links": false,
   "unfurl_media": false,
 }
 '''
 
-[sinks.slack_alerts]
+[sinks.slack_errors]
 type = "http"
-inputs = ["slack_payload"]
+inputs = ["slack_errors_payload"]
 # The filter keeps this sink idle when the webhook or VictoriaLogs URL is unset.
 uri = "${SLACK_WEBHOOK_URL:-http://127.0.0.1:1}"
 method = "post"
@@ -378,6 +372,59 @@ batch.max_events = 1
 healthcheck.enabled = false
 request.headers.Content-Type = "application/json"
 request.rate_limit_duration_secs = 60
+request.rate_limit_num = 1
+request.retry_attempts = 0
+request.timeout_secs = 10
+buffer.when_full = "drop_newest"
+
+[transforms.slack_warnings_only]
+type = "filter"
+inputs = ["slack_alert_counts"]
+condition = '.kind == "warnings"'
+
+# --- Warnings: aggregated over 5 minutes, reported with the warning icon ---
+[transforms.slack_warnings_5m]
+type = "reduce"
+inputs = ["slack_warnings_only"]
+expire_after_ms = 300000
+end_every_period_ms = 300000
+flush_period_ms = 1000
+
+[transforms.slack_warnings_payload]
+type = "remap"
+inputs = ["slack_warnings_5m"]
+source = '''
+# The severity field only routes events; every event in this window has the same one.
+del(.kind)
+total = 0
+lines = []
+for_each(object(.)) -> |service, count| {
+  count = int!(count)
+  total = total + count
+  lines = push(lines, "• " + service + " — " + to_string(count) + " warnings")
+}
+
+environment = get_env_var("VECTOR_ENV_TAG") ?? "Impresso"
+link = get_env_var!("VICTORIALOGS_URL")
+. = {
+  "text": "⚠️ " + environment + " log alerts — " + to_string(total) + " warnings in the last 5 minutes\n" + join(lines, "\n") + "\n" + link,
+  "unfurl_links": false,
+  "unfurl_media": false,
+}
+'''
+
+[sinks.slack_warnings]
+type = "http"
+inputs = ["slack_warnings_payload"]
+# The filter keeps this sink idle when the webhook or VictoriaLogs URL is unset.
+uri = "${SLACK_WEBHOOK_URL:-http://127.0.0.1:1}"
+method = "post"
+encoding.codec = "json"
+framing.method = "newline_delimited"
+batch.max_events = 1
+healthcheck.enabled = false
+request.headers.Content-Type = "application/json"
+request.rate_limit_duration_secs = 300
 request.rate_limit_num = 1
 request.retry_attempts = 0
 request.timeout_secs = 10

@@ -196,10 +196,12 @@ of the VictoriaLogs UI, for example
 container with `docker compose up -d --force-recreate vector` to load both
 values. Both values are required to enable notifications.
 
-Vector sends at most one summary per minute with warning and error counts by
-Compose service and a link to VictoriaLogs. Quiet windows produce no message.
-Nginx and auth-service HTTP 5xx responses count as errors. Log messages
-stay in VictoriaLogs. Slack delivery is best effort.
+Errors and warnings are counted by Compose service and sent in separate Slack
+messages, each with a link to VictoriaLogs. Errors are aggregated over one
+minute and posted with 🚨 at most once per minute. Warnings are aggregated
+over five minutes and posted with ⚠️ at most once every five minutes. Quiet
+windows produce no message. Nginx and auth-service HTTP 5xx responses count
+as errors. Log messages stay in VictoriaLogs. Slack delivery is best effort.
 
 The per-error Slack posts, separate user-feedback Slack notifications, and
 Matomo error tracking have been retired. Use VictoriaLogs to inspect the
@@ -223,14 +225,16 @@ underlying log records.
    '
    ```
 
-3. Allow about a minute for the Slack summary. The `impresso-middle-layer`
-   counts should include one warning and one error from the test, plus any
-   real events in the same window. Follow the link in the message and search
-   for `_time:10m logger:="app.slack-test"` to verify that both records arrived.
-4. If the records appear but the summary is missing, verify that both
-   variables were loaded and check `docker compose logs --since 5m vector`
-   for errors from `slack_alerts`. If you temporarily changed the webhook,
-   restore its original value and recreate Vector after testing.
+3. Allow about a minute for the 🚨 error message and up to five minutes for
+   the ⚠️ warning message. Each should list one error or one warning for
+   `impresso-middle-layer`, plus any real events in the same window. Follow
+   the link in either message and search for
+   `_time:10m logger:="app.slack-test"` to verify that both records arrived.
+4. If the records appear but a message is missing, verify that both
+   variables were loaded and check `docker compose logs --since 10m vector`
+   for errors from `slack_errors` or `slack_warnings`. If you temporarily
+   changed the webhook, restore its original value and recreate Vector after
+   testing.
 
 ### Gatus monitoring
 
