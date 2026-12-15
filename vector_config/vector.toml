@@ -351,10 +351,23 @@ for_each(object(.)) -> |service, count| {
   lines = push(lines, "• " + service + " — " + to_string(count) + " errors")
 }
 
-environment = get_env_var("VECTOR_ENV_TAG") ?? "Impresso"
+# VictoriaLogs link mirroring the counting rules above as LogsQL: 5xx HTTP
+# statuses, the error severity bucket, or error keywords in lines without a
+# level field. The sink renames "message" to "_msg" on ingest, so the text
+# fallback filters on _msg.
 link = get_env_var!("VICTORIALOGS_URL")
+query = "status:range[500,599] OR level:~\"(?i)^(err|error|fatal|panic|crit|critical|alert|emerg|emergency)$\" OR (NOT level:* AND _msg:~\"(?i)\\b(error|fatal|panic|crit(ical)?|exception)\\b\")"
+# Pin the absolute window the counter just covered: [now - 1m, now]. vmui
+# ignores end_input when a valid relative_time is set (and it would drift to
+# the click time anyway); there is no "last 1 minute" preset, so pass
+# relative_time=none explicitly.
+end_ts = format_timestamp!(now(), format: "%Y-%m-%dT%H:%M:%SZ")
+end = encode_percent(end_ts)
+vmui_link = link + "/select/vmui/#/?step=5s&g0.end_input=" + end + "&g0.range_input=1m&g0.relative_time=none&query=" + encode_percent(query)
+
+environment = get_env_var("VECTOR_ENV_TAG") ?? "Impresso"
 . = {
-  "text": "🚨 " + environment + " log alerts — " + to_string(total) + " errors in the last minute\n" + join(lines, "\n") + "\n" + link,
+  "text": "🚨 " + environment + " log alerts — " + to_string(total) + " errors in the last minute\n" + join(lines, "\n") + "\n" + vmui_link,
   "unfurl_links": false,
   "unfurl_media": false,
 }
@@ -404,10 +417,20 @@ for_each(object(.)) -> |service, count| {
   lines = push(lines, "• " + service + " — " + to_string(count) + " warnings")
 }
 
-environment = get_env_var("VECTOR_ENV_TAG") ?? "Impresso"
+# VictoriaLogs link mirroring the counting rules above as LogsQL: the warning
+# severity bucket, or warn keywords in lines without a level field ("message"
+# is renamed to "_msg" on ingest).
 link = get_env_var!("VICTORIALOGS_URL")
+query = "level:~\"(?i)^(warn|warning)$\" OR (NOT level:* AND _msg:~\"(?i)\\bwarn(ing)?\\b\")"
+# Pin the absolute window the counter just covered: [now - 5m, now].
+# relative_time=none keeps vmui from re-anchoring the range to the click time.
+end_ts = format_timestamp!(now(), format: "%Y-%m-%dT%H:%M:%SZ")
+end = encode_percent(end_ts)
+vmui_link = link + "/select/vmui/#/?step=5s&g0.end_input=" + end + "&g0.range_input=5m&g0.relative_time=none&query=" + encode_percent(query)
+
+environment = get_env_var("VECTOR_ENV_TAG") ?? "Impresso"
 . = {
-  "text": "⚠️ " + environment + " log alerts — " + to_string(total) + " warnings in the last 5 minutes\n" + join(lines, "\n") + "\n" + link,
+  "text": "⚠️ " + environment + " log alerts — " + to_string(total) + " warnings in the last 5 minutes\n" + join(lines, "\n") + "\n" + vmui_link,
   "unfurl_links": false,
   "unfurl_media": false,
 }
