@@ -20,7 +20,7 @@
     "host": "vector-audit-log",
     "port": 8080,
     "storage": {
-      "endpoint": "https://os.zhdk.cloud.switch.ch",
+      "endpoint": "https://zhw-a.s3.cloud.switch.ch",
       "bucket": "00-impresso-user-data-audit-logs",
       "region": "ZH",
       "accessKeyId": "${SWITCH_ACCESS_KEY_ID}",
