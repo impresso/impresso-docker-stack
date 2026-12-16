@@ -22,7 +22,7 @@
     "storage": {
       "endpoint": "https://zhw-a.s3.cloud.switch.ch",
       "bucket": "00-impresso-user-data-audit-logs",
-      "region": "ZH",
+      "region": "ch",
       "accessKeyId": "${SWITCH_ACCESS_KEY_ID}",
       "secretAccessKey": "${SWITCH_SECRET_ACCESS_KEY}",
       "keyPrefix": "audit-logs/prod"
