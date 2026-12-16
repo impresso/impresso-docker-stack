@@ -42,8 +42,8 @@ if !exists(.provider_id) {
 type = "aws_s3"
 inputs = ["audit_split"]
 bucket = "00-impresso-user-data-audit-logs"
-region = "ZH"
-endpoint = "https://os.zhdk.cloud.switch.ch"
+region = "ch"
+endpoint = "https://zhw-a.s3.cloud.switch.ch"
 # MinIO buckets are path-style (bucket in the path, not the host)
 force_path_style = true
 # Partition into one prefix per provider_id, one object per day
